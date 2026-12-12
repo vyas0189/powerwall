@@ -7,6 +7,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+# No token scopes unless a job asks for them.
+permissions: {}
+
 env:
   AWS_REGION: us-east-1
   TF_VERSION: 1.17.2
@@ -29,6 +32,9 @@ jobs:
     steps:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        # Keep the job token out of .git/config, where dependencies could read it.
+        persist-credentials: false
     
     - name: Setup Terraform
       uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
@@ -50,7 +56,9 @@ jobs:
       contents: read
       id-token: write
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    # The AWS role only trusts main, so a manual run on any other branch could
+    # only fail after asking for an OIDC token. Refuse it up front.
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     
     defaults:
       run:
@@ -59,6 +67,9 @@ jobs:
     steps:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        # Keep the job token out of .git/config, where dependencies could read it.
+        persist-credentials: false
     
     - name: Setup Terraform
       uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
@@ -136,6 +147,9 @@ jobs:
     steps:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        # Keep the job token out of .git/config, where dependencies could read it.
+        persist-credentials: false
     
     - name: Setup Terraform
       uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
