@@ -1,110 +1,30 @@
 # Current account id, used to build resource ARNs instead of hardcoding it.
 data "aws_caller_identity" "current" {}
 
-# Customer-managed policy: the operational/data-plane permissions for deploys,
-# explicit and scoped to netzero-* resources. The 6144-byte limit leaves room to
-# spell out least-privilege actions instead of service wildcards.
-#
-# This policy is consumed by the GitHub Actions deploy role
-# (netzero-github-actions-oidc), which the deploy workflow assumes via OIDC; the
-# attachment to that role lives in terraform-bootstrap. The former long-lived
-# IAM user (netzero-github-actions) and its access keys have been retired.
-resource "aws_iam_policy" "deploy" {
-  name        = "netzero-deploy"
-  description = "Operational deploy permissions for netzero infrastructure (Lambda, Scheduler, SNS, SQS, CloudWatch, Logs)."
+# The operational deploy policy (netzero-deploy), the deploy roles and the
+# workload permissions boundary all live in terraform-bootstrap, which an admin
+# applies. This config used to create netzero-deploy, which let the deploy role
+# rewrite a policy attached to itself. Forget it here without deleting it; the
+# bootstrap config now owns it.
+removed {
+  from = aws_iam_policy.deploy
 
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Effect = "Allow"
-        Action = [
-          "lambda:CreateFunction",
-          "lambda:UpdateFunctionCode",
-          "lambda:UpdateFunctionConfiguration",
-          "lambda:GetFunction",
-          "lambda:AddPermission",
-          "lambda:RemovePermission",
-          "lambda:ListVersionsByFunction",
-          "lambda:GetFunctionCodeSigningConfig",
-          "lambda:GetPolicy"
-        ]
-        Resource = "arn:aws:lambda:us-east-1:${data.aws_caller_identity.current.account_id}:function:netzero-*"
-      },
-      {
-        Effect   = "Allow"
-        Action   = ["scheduler:CreateSchedule", "scheduler:DeleteSchedule", "scheduler:GetSchedule", "scheduler:UpdateSchedule"]
-        Resource = "arn:aws:scheduler:us-east-1:${data.aws_caller_identity.current.account_id}:schedule/default/netzero-*"
-      },
-      {
-        Effect = "Allow"
-        Action = [
-          "sns:CreateTopic",
-          "sns:DeleteTopic",
-          "sns:GetTopicAttributes",
-          "sns:SetTopicAttributes",
-          "sns:Subscribe",
-          "sns:Unsubscribe",
-          "sns:ListSubscriptionsByTopic",
-          "sns:GetSubscriptionAttributes",
-          "sns:ListTagsForResource",
-          "sns:TagResource",
-          "sns:UntagResource"
-        ]
-        Resource = "arn:aws:sns:us-east-1:${data.aws_caller_identity.current.account_id}:netzero-*"
-      },
-      {
-        Effect = "Allow"
-        Action = [
-          "sqs:CreateQueue",
-          "sqs:DeleteQueue",
-          "sqs:GetQueueAttributes",
-          "sqs:SetQueueAttributes",
-          "sqs:GetQueueUrl",
-          "sqs:ListQueueTags",
-          "sqs:TagQueue",
-          "sqs:UntagQueue"
-        ]
-        Resource = "arn:aws:sqs:us-east-1:${data.aws_caller_identity.current.account_id}:netzero-*"
-      },
-      {
-        Effect = "Allow"
-        Action = [
-          "cloudwatch:PutMetricAlarm",
-          "cloudwatch:DeleteAlarms",
-          "cloudwatch:DescribeAlarms",
-          "cloudwatch:ListTagsForResource",
-          "cloudwatch:TagResource",
-          "cloudwatch:UntagResource"
-        ]
-        Resource = "arn:aws:cloudwatch:us-east-1:${data.aws_caller_identity.current.account_id}:alarm:netzero-*"
-      },
-      {
-        Effect = "Allow"
-        Action = [
-          "logs:CreateLogGroup",
-          "logs:DeleteLogGroup",
-          "logs:PutRetentionPolicy",
-          "logs:DeleteRetentionPolicy",
-          "logs:ListTagsForResource",
-          "logs:TagResource",
-          "logs:UntagResource"
-        ]
-        Resource = "arn:aws:logs:us-east-1:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/netzero-*"
-      },
-      {
-        # DescribeLogGroups is a list action with no resource-level scoping.
-        Effect   = "Allow"
-        Action   = "logs:DescribeLogGroups"
-        Resource = "*"
-      }
-    ]
-  })
+  lifecycle {
+    destroy = false
+  }
+}
+
+# Every role this config manages carries the admin-owned boundary. The deploy
+# role may only create or edit roles that have it, so whatever a deploy writes
+# into these roles can never exceed what the Lambdas and scheduler need.
+locals {
+  workload_boundary_arn = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/netzero-workload-boundary"
 }
 
 # IAM role for Lambda functions
 resource "aws_iam_role" "lambda_role" {
-  name = "netzero-lambda-role"
+  name                 = "netzero-lambda-role"
+  permissions_boundary = local.workload_boundary_arn
 
   lifecycle {
     ignore_changes = [name]
@@ -159,7 +79,8 @@ resource "aws_iam_role_policy" "lambda_ssm_read" {
 
 # IAM role for EventBridge Scheduler to invoke Lambda
 resource "aws_iam_role" "scheduler_role" {
-  name = "netzero-scheduler-role"
+  name                 = "netzero-scheduler-role"
+  permissions_boundary = local.workload_boundary_arn
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"

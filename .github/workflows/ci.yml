@@ -87,6 +87,20 @@ jobs:
     - name: Terraform Validate
       run: terraform validate
 
+    # The bootstrap config is admin-applied, never by CI, but it holds the
+    # deploy roles' trust and permissions, so check it parses and validates.
+    - name: Terraform Format Check (bootstrap)
+      working-directory: terraform-bootstrap
+      run: terraform fmt -check -recursive
+
+    - name: Terraform Init (bootstrap)
+      working-directory: terraform-bootstrap
+      run: terraform init -backend=false
+
+    - name: Terraform Validate (bootstrap)
+      working-directory: terraform-bootstrap
+      run: terraform validate
+
   iac-scan:
     name: IaC Security Scan
     runs-on: ubuntu-latest
