@@ -19,8 +19,10 @@
 # grant itself or a new role more than the Lambdas already need.
 #
 # Apply (admin creds), targeting only these resources so it ignores the
-# pre-existing state bucket. The import blocks below make this safe whether or
-# not your local state still has the existing resources:
+# pre-existing state bucket. Everything here already exists in AWS (the plan
+# role, its policy and the boundary were created out-of-band on 2026-12-15 to
+# match this file), so the import blocks below adopt it and the apply should
+# change nothing, whether or not your local state still has the resources:
 #
 #   cd terraform-bootstrap
 #   terraform init
@@ -70,6 +72,22 @@ import {
 import {
   to = aws_iam_policy.deploy
   id = "arn:aws:iam::358870220937:policy/netzero-deploy"
+}
+
+# Created out-of-band to match this file when the roles were split.
+import {
+  to = aws_iam_policy.workload_boundary
+  id = "arn:aws:iam::358870220937:policy/netzero-workload-boundary"
+}
+
+import {
+  to = aws_iam_role.github_actions_plan
+  id = "netzero-github-actions-plan"
+}
+
+import {
+  to = aws_iam_role_policy.plan_read_only
+  id = "netzero-github-actions-plan:netzero-plan-read-only"
 }
 
 # OIDC identity provider for GitHub Actions.
