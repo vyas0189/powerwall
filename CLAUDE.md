@@ -13,8 +13,9 @@ part is *when* the jobs run and *why* those values are set.
 - `morning_config.py` / `evening_config.py` — nothing but a config dict and a `lambda_handler`.
   Any behavior change belongs in `netzero_client.py`, not duplicated across the two.
 - `terraform/` — Lambdas, EventBridge schedules, IAM, SNS/CloudWatch alerts, SQS DLQ.
-- `terraform-bootstrap/` — S3 state backend and the GitHub OIDC role. **Applied out-of-band by an
-  admin, not by CI**, with local state.
+- `terraform-bootstrap/` — S3 state backend, the GitHub OIDC provider, the read-only plan role, the
+  approval-gated apply role, the `netzero-deploy` policy and the workload permissions boundary.
+  **Applied out-of-band by an admin, not by CI**, with local state.
 
 ## The electricity plan drives everything
 
@@ -65,11 +66,19 @@ terraform -chdir=terraform fmt -check -diff
 
 ## Deploy gotchas
 
-- **The OIDC deploy role can't grant itself permissions.** `terraform/iam.tf` is applied *by* the
-  pipeline; the role's trust policy and control-plane inline policy live in
-  `terraform-bootstrap/oidc.tf` and must be applied separately by an admin
-  (`cd terraform-bootstrap && terraform apply -target=aws_iam_role_policy.oidc_control_plane`).
-  A new permission needed *in order to plan/apply* goes in the bootstrap file.
+- **The pipeline can't grant itself permissions.** `terraform/iam.tf` is applied *by* the
+  pipeline; both deploy roles, their policies (including `netzero-deploy`) and the
+  `netzero-workload-boundary` live in `terraform-bootstrap/oidc.tf` and are applied separately by
+  an admin (the `-target` list is in that file's header). A new permission needed *in order to
+  plan/apply* goes there: reads in both `plan_read_only` and the apply role, writes in the apply
+  role only. A new permission a *Lambda or scheduler* needs must also be allowed by the boundary.
+- **Plan and apply use different roles.** The plan job is read-only and runs before approval; the
+  apply job runs in the `production` environment, which is the approval gate and the only thing
+  the apply role trusts. Don't give the plan role writes or move AWS access into a job without
+  `environment: production`.
+- **Workload roles must carry the boundary.** The apply role can only create or edit roles that
+  have `permissions_boundary = local.workload_boundary_arn`, and can only attach
+  `AWSLambdaBasicExecutionRole`. A new role without it fails at apply with AccessDenied.
 - **Lambda zips are built by a `null_resource` `local-exec`** that only re-runs on source-hash
   change, while the apply job applies a saved plan on a fresh runner. `deploy.yml` has an explicit
   "Build Lambda packages" step in the apply job for exactly this reason — don't remove it.

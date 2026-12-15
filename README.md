@@ -43,11 +43,15 @@ Go to your repository's Settings → Secrets and variables → Actions, and add:
 - `SITE_ID` - Your Tesla site ID
 
 > **AWS authentication uses GitHub OIDC, not long-lived keys.** The deploy
-> workflow assumes the `netzero-github-actions-oidc` IAM role (created in
-> `terraform-bootstrap/oidc.tf`, trust scoped to this repo's `main` branch), so
-> no `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` secrets are needed — if they
-> still exist from an older setup, delete them and deactivate the matching IAM
-> access keys.
+> workflow uses two IAM roles, both created in `terraform-bootstrap/oidc.tf`:
+> the plan job assumes the read-only `netzero-github-actions-plan` role (trust
+> scoped to this repo's `main` branch), and the apply job assumes
+> `netzero-github-actions-oidc`, which trusts only jobs in the `production`
+> environment, so nothing writes to AWS before the deploy is approved. Roles the
+> pipeline creates or edits are capped by the `netzero-workload-boundary`
+> permissions boundary. No `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`
+> secrets are needed — if they still exist from an older setup, delete them and
+> deactivate the matching IAM access keys.
 
 > The NetZero API key is **not** a GitHub secret either. It lives in an SSM
 > Parameter Store SecureString that the Lambdas read at runtime, so it never
@@ -120,6 +124,7 @@ terraform apply tfplan
 ### Infrastructure
 - `terraform/main.tf` - Terraform infrastructure as code (AWS provider v6.74)
 - `terraform-bootstrap/main.tf` - S3 state backend setup
+- `terraform-bootstrap/oidc.tf` - GitHub OIDC provider, deploy roles and permissions boundary (admin-applied)
 
 ### CI/CD & Security
 - `.github/workflows/deploy.yml` - Production deployment pipeline
