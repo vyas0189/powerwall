@@ -1,0 +1,7 @@
+# CI lint, test and audit tools, pinned so a new release can't change what CI
+# runs without a reviewed PR. Dependabot bumps these.
+flake8==7.5.0
+black==26.12.0
+pytest==9.2.0
+bandit==1.9.4
+pip-audit==2.10.1

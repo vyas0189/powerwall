@@ -41,6 +41,9 @@ cd netzero-api
 Go to your repository's Settings → Secrets and variables → Actions, and add:
 
 - `SITE_ID` - Your Tesla site ID
+- `TFPLAN_KEY` - random passphrase that encrypts the saved plan artifact
+  between the plan and apply jobs (`openssl rand -base64 32`). The deploy
+  fails if it is unset.
 
 > **AWS authentication uses GitHub OIDC, not long-lived keys.** The deploy
 > workflow uses two IAM roles, both created in `terraform-bootstrap/oidc.tf`:
@@ -119,7 +122,12 @@ terraform apply tfplan
 ### Core Files
 - `morning_config.py` - Lambda function for morning configuration
 - `evening_config.py` - Lambda function for evening configuration  
-- `requirements.txt` - Python dependencies (automatically managed)
+- `requirements.in` / `requirements.txt` - Lambda runtime dependencies; the `.txt`
+  is generated with hashes by `pip-compile --generate-hashes` and installed with
+  `--require-hashes --only-binary=:all:`
+- `requirements-dev.txt`, `requirements-checkov.txt` - pinned CI tools
+- `terraform/.terraform.lock.hcl`, `terraform-bootstrap/.terraform.lock.hcl` -
+  committed provider locks; CI runs `terraform init -lockfile=readonly`
 
 ### Infrastructure
 - `terraform/main.tf` - Terraform infrastructure as code (AWS provider v6.74)

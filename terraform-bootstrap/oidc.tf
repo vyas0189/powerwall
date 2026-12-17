@@ -22,7 +22,9 @@
 # pre-existing state bucket. Everything here already exists in AWS (the plan
 # role, its policy and the boundary were created out-of-band on 2026-12-15 to
 # match this file), so the import blocks below adopt it and the apply should
-# change nothing, whether or not your local state still has the resources:
+# change nothing but the new state-bucket TLS policy (main.tf) and the
+# workload-role scoping in oidc_control_plane, whether or not your local state
+# still has the resources:
 #
 #   cd terraform-bootstrap
 #   terraform init
@@ -34,7 +36,8 @@
 #     -target=aws_iam_role_policy_attachment.oidc_deploy \
 #     -target=aws_iam_role_policy.oidc_control_plane \
 #     -target=aws_iam_role.github_actions_plan \
-#     -target=aws_iam_role_policy.plan_read_only
+#     -target=aws_iam_role_policy.plan_read_only \
+#     -target=aws_s3_bucket_policy.terraform_state_tls_only
 
 locals {
   account_id    = "358870220937"
@@ -43,6 +46,13 @@ locals {
   apply_role    = "netzero-github-actions-oidc"
   plan_role     = "netzero-github-actions-plan"
   boundary_name = "netzero-workload-boundary"
+
+  # The only roles the apply role may create, edit or pass (terraform/iam.tf).
+  # Adding a workload role means adding it here and re-applying bootstrap.
+  workload_role_arns = [
+    "arn:aws:iam::${local.account_id}:role/netzero-lambda-role",
+    "arn:aws:iam::${local.account_id}:role/netzero-scheduler-role",
+  ]
 }
 
 # Adopt resources that already exist in AWS. No-ops once they are in state.
@@ -302,6 +312,8 @@ resource "aws_iam_role_policy" "oidc_control_plane" {
         # Every write to a role requires the boundary: on CreateRole it must be
         # the one being set, on the others the target role must already carry
         # it, and PutRolePermissionsBoundary may only set this one.
+        # Writes name the two workload roles exactly, not netzero-*, so a
+        # compromised deploy can't mint extra boundaried roles to pivot through.
         Sid    = "WriteWorkloadRolesWithinBoundary"
         Effect = "Allow"
         Action = [
@@ -311,7 +323,7 @@ resource "aws_iam_role_policy" "oidc_control_plane" {
           "iam:DetachRolePolicy",
           "iam:PutRolePermissionsBoundary"
         ]
-        Resource = "arn:aws:iam::${local.account_id}:role/netzero-*"
+        Resource = local.workload_role_arns
         Condition = {
           StringEquals = { "iam:PermissionsBoundary" = aws_iam_policy.workload_boundary.arn }
         }
@@ -321,7 +333,7 @@ resource "aws_iam_role_policy" "oidc_control_plane" {
         Sid      = "AttachLambdaBasicExecutionOnly"
         Effect   = "Allow"
         Action   = "iam:AttachRolePolicy"
-        Resource = "arn:aws:iam::${local.account_id}:role/netzero-*"
+        Resource = local.workload_role_arns
         Condition = {
           StringEquals = { "iam:PermissionsBoundary" = aws_iam_policy.workload_boundary.arn }
           ArnEquals    = { "iam:PolicyARN" = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole" }
@@ -331,9 +343,8 @@ resource "aws_iam_role_policy" "oidc_control_plane" {
         Sid    = "PassWorkloadRolesToTheirServices"
         Effect = "Allow"
         Action = "iam:PassRole"
-        # Only to Lambda and Scheduler. The deploy roles are excluded by the
-        # Deny below, and every other netzero-* role carries the boundary.
-        Resource = "arn:aws:iam::${local.account_id}:role/netzero-*"
+        # Only the two workload roles, and only to Lambda and Scheduler.
+        Resource = local.workload_role_arns
         Condition = {
           StringEquals = { "iam:PassedToService" = ["lambda.amazonaws.com", "scheduler.amazonaws.com"] }
         }

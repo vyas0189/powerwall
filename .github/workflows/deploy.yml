@@ -88,27 +88,34 @@ jobs:
     - name: Terraform Format Check
       run: terraform fmt -check -recursive
     
+    # readonly: providers must match the hashes committed in
+    # .terraform.lock.hcl, so a new or tampered provider can't slip in.
     - name: Terraform Init
-      run: terraform init
+      run: terraform init -lockfile=readonly
     
     - name: Terraform Validate
       run: terraform validate
     
+    # Passed through env, not pasted into the script.
     - name: Terraform Plan
-      run: |
-        terraform plan \
-          -var="site_id=${{ secrets.SITE_ID }}" \
-          -out=tfplan
+      env:
+        TF_VAR_site_id: ${{ secrets.SITE_ID }}
+      run: terraform plan -out=tfplan
 
     # Persist the approved plan so the apply job applies exactly what was
     # reviewed, rather than re-planning. The plan embeds the site_id value and
     # a state snapshot, and artifacts on a public repo can be downloaded by any
-    # signed-in GitHub user, so it is encrypted with the SITE_ID secret first:
-    # only someone who already holds site_id can read it. Retained for 1 day.
+    # signed-in GitHub user, so it is encrypted first with TFPLAN_KEY, a random
+    # secret used for nothing else (the key used to be SITE_ID itself, the
+    # value the plan exposes). Retained for 1 day.
     - name: Encrypt Terraform plan
       env:
-        TFPLAN_KEY: ${{ secrets.SITE_ID }}
+        TFPLAN_KEY: ${{ secrets.TFPLAN_KEY }}
       run: |
+        if [ -z "$TFPLAN_KEY" ]; then
+          echo "::error::Repository secret TFPLAN_KEY is not set (create it with: openssl rand -base64 32)"
+          exit 1
+        fi
         openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt \
           -pass env:TFPLAN_KEY -in tfplan -out tfplan.enc
         rm tfplan
@@ -151,6 +158,36 @@ jobs:
       with:
         terraform_version: ${{ env.TF_VERSION }}
     
+    # Package with the same Python as the Lambda runtime: some of requests'
+    # dependencies ship version-specific compiled wheels, and the runner's
+    # system Python would install ones the runtime can't import.
+    - name: Setup Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: '3.15'
+
+    # Build the Lambda deployment packages on this runner, before the AWS
+    # credentials step, so pip never runs with apply-role credentials in the
+    # environment; every package is pinned by hash and installed from wheels
+    # only, so no package code runs at install. The Terraform config also
+    # builds them via a null_resource provisioner, but that only re-runs
+    # when its source hashes change; a function-code update applied from a saved
+    # plan can otherwise reference a .zip that was never built on this fresh
+    # runner. Building here guarantees the artifacts exist before apply.
+    - name: Build Lambda packages
+      working-directory: ${{ github.workspace }}
+      run: |
+        for fn in morning evening; do
+          rm -rf "temp_$fn"
+          mkdir -p "temp_$fn"
+          cp "${fn}_config.py" netzero_client.py requirements.txt "temp_$fn/"
+          python3 -m pip install --quiet --require-hashes --only-binary=:all: \
+            -r requirements.txt -t "temp_$fn"
+          (cd "temp_$fn" && zip -rq "$GITHUB_WORKSPACE/terraform/${fn}_config.zip" .)
+          rm -rf "temp_$fn"
+        done
+        ls -l terraform/morning_config.zip terraform/evening_config.zip
+
     - name: Configure AWS credentials (apply role)
       uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
       with:
@@ -158,7 +195,7 @@ jobs:
         aws-region: ${{ env.AWS_REGION }}
     
     - name: Terraform Init
-      run: terraform init
+      run: terraform init -lockfile=readonly
 
     # Retrieve the plan produced (and approved) in the terraform job and apply
     # exactly that, so the applied changes match what was reviewed.
@@ -170,37 +207,11 @@ jobs:
 
     - name: Decrypt Terraform plan
       env:
-        TFPLAN_KEY: ${{ secrets.SITE_ID }}
+        TFPLAN_KEY: ${{ secrets.TFPLAN_KEY }}
       run: |
         openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 \
           -pass env:TFPLAN_KEY -in tfplan.enc -out tfplan
         rm tfplan.enc
-
-    # Package with the same Python as the Lambda runtime: some of requests'
-    # dependencies ship version-specific compiled wheels, and the runner's
-    # system Python would install ones the runtime can't import.
-    - name: Setup Python
-      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-      with:
-        python-version: '3.15'
-
-    # Build the Lambda deployment packages on this runner. The Terraform config
-    # also builds them via a null_resource provisioner, but that only re-runs
-    # when its source hashes change; a function-code update applied from a saved
-    # plan can otherwise reference a .zip that was never built on this fresh
-    # runner. Building here guarantees the artifacts exist before apply.
-    - name: Build Lambda packages
-      working-directory: ${{ github.workspace }}
-      run: |
-        for fn in morning evening; do
-          rm -rf "temp_$fn"
-          mkdir -p "temp_$fn"
-          cp "${fn}_config.py" netzero_client.py requirements.txt "temp_$fn/"
-          python3 -m pip install --quiet -r requirements.txt -t "temp_$fn"
-          (cd "temp_$fn" && zip -rq "$GITHUB_WORKSPACE/terraform/${fn}_config.zip" .)
-          rm -rf "temp_$fn"
-        done
-        ls -l terraform/morning_config.zip terraform/evening_config.zip
 
     - name: Terraform Apply
       run: terraform apply -auto-approve tfplan

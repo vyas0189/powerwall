@@ -62,7 +62,7 @@ resource "null_resource" "morning_package" {
       cp netzero_client.py temp_morning/
       cp requirements.txt temp_morning/
       cd temp_morning
-      pip3 install -r requirements.txt -t .
+      pip3 install --require-hashes --only-binary=:all: -r requirements.txt -t .
       zip -r ../terraform/morning_config.zip .
       cd ..
       rm -rf temp_morning
@@ -86,7 +86,7 @@ resource "null_resource" "evening_package" {
       cp netzero_client.py temp_evening/
       cp requirements.txt temp_evening/
       cd temp_evening
-      pip3 install -r requirements.txt -t .
+      pip3 install --require-hashes --only-binary=:all: -r requirements.txt -t .
       zip -r ../terraform/evening_config.zip .
       cd ..
       rm -rf temp_evening
