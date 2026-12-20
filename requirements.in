@@ -1,0 +1,5 @@
+# Runtime dependencies for the Lambdas. Edit this file, then regenerate the
+# hashed lock with:
+#   pip-compile --generate-hashes --allow-unsafe --strip-extras -o requirements.txt requirements.in
+# boto3 is not listed: the Lambda runtime provides it.
+requests==2.34.2

@@ -8,6 +8,12 @@ terraform {
       source  = "hashicorp/time"
       version = "~> 0.14"
     }
+    # Used by the Lambda packaging null_resources. Declared so it is pinned in
+    # .terraform.lock.hcl with the others.
+    null = {
+      source  = "hashicorp/null"
+      version = "~> 3.2"
+    }
   }
 
   backend "s3" {

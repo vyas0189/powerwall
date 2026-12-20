@@ -78,7 +78,15 @@ terraform -chdir=terraform fmt -check -diff
   `environment: production`.
 - **Workload roles must carry the boundary.** The apply role can only create or edit roles that
   have `permissions_boundary = local.workload_boundary_arn`, and can only attach
-  `AWSLambdaBasicExecutionRole`. A new role without it fails at apply with AccessDenied.
+  `AWSLambdaBasicExecutionRole`. Those writes and `iam:PassRole` are scoped to the two exact role
+  ARNs in `workload_role_arns` (`terraform-bootstrap/oidc.tf`), so a new workload role must be
+  added there and bootstrap re-applied first, or it fails at apply with AccessDenied.
+- **Dependencies are hash-pinned.** Edit `requirements.in` and regenerate `requirements.txt`
+  with `pip-compile --generate-hashes`; builds install it with `--require-hashes
+  --only-binary=:all:`, so no package code runs at install. Provider locks are committed and CI
+  inits with `-lockfile=readonly`, so a provider bump means updating `.terraform.lock.hcl` too.
+- **The plan artifact is encrypted with the `TFPLAN_KEY` repo secret.** The deploy fails loudly
+  if it is missing.
 - **Lambda zips are built by a `null_resource` `local-exec`** that only re-runs on source-hash
   change, while the apply job applies a saved plan on a fresh runner. `deploy.yml` has an explicit
   "Build Lambda packages" step in the apply job for exactly this reason — don't remove it.

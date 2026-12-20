@@ -1,0 +1,3 @@
+# IaC scanner for CI, kept apart from requirements-dev.txt because its large
+# dependency tree conflicts with the lint tools. Dependabot bumps it.
+checkov==3.4.15
